@@ -1,0 +1,1 @@
+{"description":"IA criadora de historinhas animadas com personagens travados, créditos e plano Pro","engines":{"node":">=18"},"license":"UNLICENSED","main":"server.js","name":"ia-historinhas-app","private":true,"scripts":{"dev":"node --watch server.js","start":"node server.js"},"type":"commonjs","version":"1.0.0"}
