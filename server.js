@@ -23,10 +23,15 @@ const SECRET = process.env.SESSION_SECRET || 'dev-secret-troque-em-producao';
 const KLING_KEY = process.env.KLING_API_KEY || '';
 const KLING_BASE = (process.env.KLING_API_BASE || 'https://api.klingai.com').replace(/\/$/, '');
 const KLING_MODEL = process.env.KLING_MODEL || 'kling-v1';
+const EVOLINK_KEY = process.env.EVOLINK_API_KEY || '';
+const EVOLINK_BASE = (process.env.EVOLINK_API_BASE || 'https://api.evolink.ai').replace(/\/$/, '');
+const EVOLINK_MODEL = process.env.EVOLINK_MODEL || 'grok-imagine-video-1.5-lite';
+const VIDEO_DURATION = Math.max(1, Math.min(15, parseInt(process.env.VIDEO_DURATION) || 5));
+const VIDEO_QUALITY = process.env.VIDEO_QUALITY || '720p';
 const TEXT_KEY = process.env.TEXT_API_KEY || '';
 const TEXT_BASE = (process.env.TEXT_API_BASE || 'https://api.openai.com/v1').replace(/\/$/, '');
 const TEXT_MODEL = process.env.TEXT_MODEL || 'gpt-4o-mini';
-const DEMO = !KLING_KEY;
+const DEMO = !EVOLINK_KEY && !KLING_KEY;
 
 // ---------- Banco JSON (camada trocável: load/save) ----------
 const DEFAULT_CONFIG = {
@@ -155,6 +160,30 @@ function demoVideoSvg(scene, index) {
   <text x="360" y="640" font-family="Arial" font-size="34" text-anchor="middle" fill="#33241C">MODO DEMONSTRAÇÃO</text>
   <foreignObject x="60" y="700" width="600" height="220"><div xmlns="http://www.w3.org/1999/xhtml" style="font-family:Arial;font-size:34px;text-align:center;color:#33241C">${line}</div></foreignObject>
   <text x="360" y="1080" font-family="Arial" font-size="28" text-anchor="middle" fill="#33241C">Configure a chave do motor para gerar o vídeo real</text></svg>`;
+}
+async function evolinkGenerate(prompt) {
+  const create = await fetch(`${EVOLINK_BASE}/v1/videos/generations`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${EVOLINK_KEY}` },
+    body: JSON.stringify({ model: EVOLINK_MODEL, prompt, duration: VIDEO_DURATION, quality: VIDEO_QUALITY, aspect_ratio: '9:16' })
+  });
+  const cj = await create.json().catch(() => ({}));
+  if (!create.ok || !cj.id) throw new Error('O motor de vídeo recusou a geração. Confira a chave e os créditos do motor.');
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 5000));
+    const poll = await fetch(`${EVOLINK_BASE}/v1/tasks/${cj.id}`, { headers: { Authorization: `Bearer ${EVOLINK_KEY}` } });
+    const pj = await poll.json().catch(() => ({}));
+    if (pj.status === 'completed') {
+      const v = pj.results && pj.results[0];
+      if (v) return v;
+      throw new Error('O motor terminou sem devolver o vídeo.');
+    }
+    if (pj.status === 'failed') throw new Error('A geração falhou no motor de vídeo. Crédito estornado.');
+  }
+  throw new Error('A geração demorou demais. Crédito estornado; tente de novo.');
+}
+async function generateVideo(prompt) {
+  if (EVOLINK_KEY) return evolinkGenerate(prompt);
+  return klingGenerate(prompt);
 }
 async function klingGenerate(prompt) {
   // Adaptador Kling: criação de tarefa text-to-video + polling. Ajuste KLING_API_BASE/MODEL conforme seu plano.
@@ -290,7 +319,7 @@ const server = http.createServer(async (req, res) => {
         const scene = ep.scenes[i];
         try {
           if (DEMO) { scene.demoSvg = demoVideoSvg(scene, i); scene.videoUrl = null; scene.status = 'demo'; }
-          else { scene.videoUrl = await klingGenerate(scene.prompt); scene.demoSvg = null; scene.status = 'ready'; }
+          else { scene.videoUrl = await generateVideo(scene.prompt); scene.demoSvg = null; scene.status = 'ready'; }
           scene.error = null; results.push({ scene: i + 1, ok: true, demo: DEMO });
         } catch (e) {
           u.credits += db.config.costPerVideo; ledger(u.id, db.config.costPerVideo, 'estorno', `Estorno da cena ${i + 1}: ${e.message}`);
